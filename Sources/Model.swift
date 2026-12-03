@@ -31,8 +31,8 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessag
         web = WKWebView(frame: .zero, configuration: cfg)
         super.init()
         // 書き出し(blob/dataのダウンロード)をアプリ側で受けて、共有シート(ファイルに保存など)を出す
-        cfg.userContentController.add(self, name: "fo")
-        cfg.userContentController.addUserScript(WKUserScript(source: WebTab.dlJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        web.configuration.userContentController.add(self, name: "fo")
+        web.configuration.userContentController.addUserScript(WKUserScript(source: WebTab.dlJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         web.customUserAgent = mobileUA
         web.allowsBackForwardNavigationGestures = true
         if #available(iOS 16.4, *) { web.isInspectable = true }
