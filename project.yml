@@ -1,0 +1,27 @@
+name: MediaBrowser
+options:
+  bundleIdPrefix: com.local.mediabrowser
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  MediaBrowser:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: メディアブラウザ
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: PCのPrompt Studioに接続するために使います
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.mediabrowser
+        PRODUCT_NAME: MediaBrowser
+        SWIFT_VERSION: "5.0"

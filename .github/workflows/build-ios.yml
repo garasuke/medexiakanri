@@ -1,0 +1,65 @@
+# 署名なしのiPhone用アプリ(.ipa)をGitHubのMacで作る。署名はWindowsのSideloadlyで行う。
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+
+      - name: Generate project (XcodeGen)
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          ls
+
+      - name: Build (no code signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project MediaBrowser.xcodeproj \
+            -scheme MediaBrowser \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | tail -n 20
+
+      - name: Show errors (only when the build failed)
+        if: failure()
+        run: grep -n -E "error:|\*\* BUILD FAILED" build.log | head -60 || true
+
+      - name: Upload full build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
+
+      - name: Package .ipa
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry MediaBrowser.ipa Payload
+          ls -lh MediaBrowser.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MediaBrowser-ipa
+          path: MediaBrowser.ipa
+          retention-days: 14
