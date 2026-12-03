@@ -15,7 +15,7 @@ enum TabID: String, CaseIterable, Identifiable {
 let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
 /// 1つのWebViewを作って使い回す。タブを切り替えても破棄しないので再読み込みは起きない。
-final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
     let id: TabID
     let web: WKWebView
     private var obs: NSKeyValueObservation?
@@ -30,6 +30,9 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         cfg.mediaTypesRequiringUserActionForPlayback = []
         web = WKWebView(frame: .zero, configuration: cfg)
         super.init()
+        // 書き出し(blob/dataのダウンロード)をアプリ側で受けて、共有シート(ファイルに保存など)を出す
+        cfg.userContentController.add(self, name: "fo")
+        cfg.userContentController.addUserScript(WKUserScript(source: WebTab.dlJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         web.customUserAgent = mobileUA
         web.allowsBackForwardNavigationGestures = true
         if #available(iOS 16.4, *) { web.isInspectable = true }
@@ -79,6 +82,75 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
             self?.web.evaluateJavaScript(js, completionHandler: nil)
             self?.ud.removeObject(forKey: "fields_" + (self?.id.rawValue ?? ""))
         }
+    }
+
+    // MARK: ダウンロード(JSONの書き出しなど)
+    static let dlJS = """
+    (function(){
+      function send(a){var n=a.getAttribute('download')||'download';
+        fetch(a.href).then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();
+          fr.onload=function(){window.webkit.messageHandlers.fo.postMessage({name:n,data:String(fr.result).split(',')[1]||''});};fr.readAsDataURL(b);});}
+      var oc=HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click=function(){ if(this.hasAttribute('download')&&/^(blob|data):/.test(this.href)){send(this);return;} return oc.apply(this,arguments); };
+      document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[download]');
+        if(a&&/^(blob|data):/.test(a.href)){e.preventDefault();send(a);}},true);
+    })();
+    """
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let d = m.body as? [String: Any], let b64 = d["data"] as? String, let data = Data(base64Encoded: b64) else { return }
+        var name = ((d["name"] as? String) ?? "download") as NSString
+        name = name.lastPathComponent as NSString
+        if name.length == 0 { name = "download" }
+        shareFile(data: data, name: name as String)
+    }
+    func shareFile(data: Data, name: String) {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("fo_dl", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: url)
+        do { try data.write(to: url) } catch { return }
+        presentShare(url)
+    }
+    func presentShare(_ url: URL) {
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+                  var top = (scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)?.rootViewController else { return }
+            while let p = top.presentedViewController { top = p }
+            let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = top.view
+            vc.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+            top.present(vc, animated: true)
+        }
+    }
+    // 通常のダウンロード(JSONのリンクを開いたとき・ファイルとして返ってきたとき)
+    private var dlDest: [ObjectIdentifier: URL] = [:]
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        var attach = false
+        if let r = navigationResponse.response as? HTTPURLResponse,
+           let cd = r.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(), cd.hasPrefix("attachment") { attach = true }
+        decisionHandler((attach || !navigationResponse.canShowMIMEType) ? .download : .allow)
+    }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("fo_dl", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(suggestedFilename.isEmpty ? "download" : suggestedFilename)
+        try? FileManager.default.removeItem(at: url)
+        dlDest[ObjectIdentifier(download)] = url
+        completionHandler(url)
+    }
+    func downloadDidFinish(_ download: WKDownload) {
+        if let u = dlDest.removeValue(forKey: ObjectIdentifier(download)) { presentShare(u) }
+    }
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        dlDest.removeValue(forKey: ObjectIdentifier(download))
     }
 
     // MARK: Delegate
