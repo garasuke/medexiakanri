@@ -87,11 +87,18 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         // iOSがメモリ不足で表示プロセスを止めた場合は、最後のURLで復帰
         start()
     }
+    // ログイン用の別窓(Google・Apple等)は、元のページと連絡を取り合うので、同じ設定の別のWebViewとして重ねて表示する
+    var onPopup: (WKWebView?) -> Void = { _ in }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }   // 新しい窓は同じ画面で開く
-        return nil
+        let pop = WKWebView(frame: .zero, configuration: configuration)
+        pop.customUserAgent = mobileUA
+        pop.navigationDelegate = self
+        pop.uiDelegate = self
+        onPopup(pop)
+        return pop
     }
+    func webViewDidClose(_ webView: WKWebView) { onPopup(nil) }
 }
 
 final class AppModel: ObservableObject {
@@ -102,6 +109,7 @@ final class AppModel: ObservableObject {
     @Published var seaartURL: String { didSet { UserDefaults.standard.set(seaartURL, forKey: "seaartURL") } }
     @Published var searchURL: String { didSet { UserDefaults.standard.set(searchURL, forKey: "searchURL") } }
     @Published var showSettings = false
+    @Published var popup: WKWebView?
     @Published var toast = ""
 
     let tabs: [TabID: WebTab]
@@ -117,7 +125,7 @@ final class AppModel: ObservableObject {
         t[.ps]!.homeURL = { [unowned self] in self.psURL }
         t[.seaart]!.homeURL = { [unowned self] in self.seaartURL }
         t[.research]!.homeURL = { [unowned self] in self.searchURL }
-        for id in TabID.allCases { t[id]!.start() }
+        for id in TabID.allCases { t[id]!.start(); t[id]!.onPopup = { [weak self] w in DispatchQueue.main.async { self?.popup = w } } }
         if ud.bool(forKey: "firstDone") == false { showSettings = true; ud.set(true, forKey: "firstDone") }
     }
 

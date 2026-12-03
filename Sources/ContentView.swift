@@ -20,6 +20,16 @@ struct ContentView: View {
                         .allowsHitTesting(m.current == id)
                 }
             }
+            .overlay {
+                if let pop = m.popup {
+                    VStack(spacing: 0) {
+                        HStack { Text("ログイン").font(.footnote).foregroundColor(.gray); Spacer()
+                            Button("閉じる") { pop.stopLoading(); m.popup = nil } }
+                            .padding(8).background(Color(UIColor.secondarySystemBackground))
+                        WebHolder(web: pop)
+                    }.background(Color(UIColor.systemBackground))
+                }
+            }
             .overlay(alignment: .top) {
                 if !m.toast.isEmpty {
                     Text(m.toast).font(.footnote).padding(8)
